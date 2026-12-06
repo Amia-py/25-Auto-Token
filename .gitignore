@@ -1,0 +1,14 @@
+# ===== 运行时日志与缓存 =====
+__pycache__/
+*.pyc
+*.log
+*.jsonl
+
+# ===== 本机任务导出（含绝对路径）=====
+checkin-task.xml
+
+# ===== 编辑器 / 系统 =====
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini
