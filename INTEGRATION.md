@@ -35,7 +35,7 @@ Mizuki-Router :8899  <-- Codex / Claude Code
 | --- | --- | --- |
 | `D:\KaiFa\wb-proxy\Mizuki-Router\router-config.json` | Router | 端口、后端、虚拟模型 |
 | `D:\KaiFa\wb-proxy\Mizuki-Router\router.cjs` | Router | 反代入口 |
-| `D:\KaiFa\wb-proxy\Mizuki-Router\backends\` | Router | **共享凭据目录**（已被 gitignore） |
+| `D:\KaiFa\wb-proxy\Mizuki-Router\backends\` | Router | **共享凭据目录**（`*.json` 已被 gitignore，适配器代码照常入库） |
 | `D:\KaiFa\wb-proxy\Mizuki-Router\backends\codearts-adapter.js` | Router | CodeArts 签名适配器（签到复用） |
 | `D:\KaiFa\wb-proxy\Mizuki-Router\scripts\workbuddy-login.py` | Router | WorkBuddy 浏览器登录 |
 | `D:\KaiFa\wb-proxy\25-Auto-Token\auto-checkin.py` | 签到 | 主入口 |
