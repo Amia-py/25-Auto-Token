@@ -59,6 +59,19 @@ checkin-log.jsonl + boot-checkin.log
 
 **环境**：Windows 10/11、Python 3.11、Node.js（部分 `checkin-*.cjs` 子脚本）、PowerShell 5.1+。
 
+### 一键安装（推荐）
+
+先装好 [Mizuki-Router](https://github.com/Amia-py/Mizuki-Router) 并放好凭据（两者需同级目录），然后运行：
+
+```powershell
+# 从 Releases 下载 install.ps1，或在仓库根目录
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+脚本自动探测 Python / Node、检查共享凭据、试跑一次签到，最后（管理员身份下）注册计划任务与唤醒定时器。BIOS 定时开机的设置见下文「25 点档」。`-SkipSchedule` 可只装不注册，`-SkipTest` 可跳过试跑。
+
+### 手动安装
+
 1. **准备凭据**：本项目不自带凭据，读取 `..\Mizuki-Router\backends\`。先按 [Mizuki-Router](https://github.com/Amia-py/Mizuki-Router) 的说明把后端接好——它负责白天把「解不开的心结」系成蝴蝶结，这里负责夜里把额度续上。
 2. **手动跑一次**：
 
