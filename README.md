@@ -55,7 +55,7 @@ checkin-log.jsonl + boot-checkin.log
 
 **环境**：Windows 10/11、Python 3.11、Node.js（部分 `checkin-*.cjs` 子脚本）、PowerShell 5.1+。
 
-1. **准备凭据**：本项目不自带凭据，读取 `..\Mizuki-Router\backends\`。先按 [Mizuki-Router](https://github.com/Amia-py/Mizuki-Router) 的说明把后端接好。
+1. **准备凭据**：本项目不自带凭据，读取 `..\Mizuki-Router\backends\`。先按 [Mizuki-Router](https://github.com/Amia-py/Mizuki-Router) 的说明把后端接好——它负责白天把「解不开的心结」系成蝴蝶结，这里负责夜里把额度续上。
 2. **手动跑一次**：
 
    ```powershell
@@ -270,15 +270,17 @@ D:\Python311\python.exe D:\KaiFa\wb-proxy\Mizuki-Router\scripts\workbuddy-login.
 
 | 项目 | 用途 | 关系 |
 | --- | --- | --- |
-| [**Mizuki-Router**](https://github.com/Amia-py/Mizuki-Router) | 本地多后端反代路由 | 白天把能力接起来 |
+| [**Mizuki-Router**](https://github.com/Amia-py/Mizuki-Router) | 本地多后端反代路由 | 「解不开的心结，就系成蝴蝶结吧」——白天把能力接起来 |
 | **25-Auto-Token**（本项目） | 全后端每日自动签到（含 01:00 的 25 点档） | 夜里把额度续上 |
 | **Mizuki-Lab** | 研发实验与逆向工具集（**不公开**） | 提供签名 / WASM / 刷新脚本 |
 
+一个说「**25 点，Nightcord 见**」，一个说「**解不开的心结，就系成蝴蝶结吧**」——夜里续好的额度，白天由它系成能用的整体。
+
 ```text
-25-Auto-Token  01:00 / 09:55
+25-Auto-Token  01:00 / 09:55   「25 点，Nightcord 见」
       |  复用凭据、确保 router 在线
       v
-Mizuki-Router :8899  <-- Codex / Claude Code
+Mizuki-Router :8899  <-- Codex / Claude Code   「解不开的心结，就系成蝴蝶结吧」
       |
    11 个后端
 ```

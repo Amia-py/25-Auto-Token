@@ -6,6 +6,8 @@
 
 25-Auto-Token 不保存凭据，也不实现反代。它每天读取 `Mizuki-Router\backends\` 里的凭据，直接调用各后端签到接口；Mizuki-Router 用同一批凭据为 Codex / Claude Code 出话。
 
+两边的分工正好对上各自那句话：25-Auto-Token 守住「**25 点，Nightcord 见**」，夜里替你到岗续额度；Mizuki-Router 负责「**解不开的心结，就系成蝴蝶结吧**」，白天把续好的额度接成一个能用的入口。这份文档讲的就是这两句话之间那几根线。
+
 **签到不经过 router 的 HTTP。** `run-checkin.ps1` 会顺手确保 `:8899` 在线，但那只是为了让反代同时可用；即使 router 没起来，只要凭据文件在，签到仍能完成。
 
 ## 1. 拓扑
