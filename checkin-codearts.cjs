@@ -3,7 +3,8 @@
 // campaign titled 签到/每日 -> POST /v1/ops/claim {campaignId, channel:'IDE'}.
 // Signed with SDK-HMAC-SHA256; Agent-Type/X-Language are NOT signed.
 const https=require('node:https'),crypto=require('node:crypto'),fs=require('node:fs');
-const a=require('D:/KaiFa/wb-proxy/Mizuki-Router/backends/codearts-adapter.js');
+const path=require('node:path');
+const a=require(path.join(__dirname,'..','Mizuki-Router','backends','codearts-adapter.js'));
 // stdout 到管道时 console.log 是异步的，进程退出可能丢掉最后一行（签到结果就没了）。
 // 统一用同步写，Python 侧才能稳定拿到 RESULT。
 const say=s=>fs.writeSync(1,String(s)+'\n');

@@ -9,7 +9,7 @@
 # -Force 会跳过时间窗、日锁和键鼠空闲检查，电池上会直接关机；只想看判定结果用 -DryRun。
 param([switch]$Force, [switch]$DryRun)
 
-$checkin = 'D:\KaiFa\wb-proxy\25-Auto-Token'
+$checkin = $PSScriptRoot
 $log     = Join-Path $checkin 'boot-checkin.log'
 
 . (Join-Path $checkin 'checkin-common.ps1')

@@ -23,7 +23,7 @@
 #>
 
 $ErrorActionPreference = 'Continue'
-$root = 'D:\KaiFa\wb-proxy\25-Auto-Token'
+$root = $PSScriptRoot
 $sid  = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
 function Step($text) { Write-Host "`n== $text ==" -ForegroundColor Cyan }

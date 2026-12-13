@@ -3,10 +3,18 @@ Verified working: Qoder CN, Qoder INTL, WorkBuddy CN.
 Nice-to-have (needs live client creds): CodeArts.
 Logs results to checkin-log.jsonl. Idempotent: skips if already checked in today.
 """
-import json,sys,os,base64,subprocess,urllib.request,urllib.error,ssl,datetime,glob,time,re
+import json,sys,os,base64,subprocess,urllib.request,urllib.error,ssl,datetime,glob,time,re,shutil
 ctx=ssl._create_unverified_context()
-BD=r'D:\KaiFa\wb-proxy\Mizuki-Router\backends'
-LOG=r'D:\KaiFa\wb-proxy\25-Auto-Token\checkin-log.jsonl'
+# 路径相对脚本自身；换机器不用改。
+HERE=os.path.dirname(os.path.abspath(__file__))
+PARENT=os.path.dirname(HERE)
+ROUTER=os.path.join(PARENT,'Mizuki-Router')
+LAB=os.path.join(PARENT,'Mizuki-Lab')
+NODE=shutil.which('node') or rNODE
+PY=sys.executable
+BD=os.path.join(ROUTER,'backends')
+LOG=os.path.join(HERE,'checkin-log.jsonl')
+def here(name): return os.path.join(HERE,name)
 
 # 时间预算：run-checkin.ps1 传入 Unix 时间戳（UTC 秒），保证整套流程在开机 10 分钟内结束。
 # 没传就是不限时（手动跑）。剩得太少时宁可不跑，留给登录补签任务。
@@ -108,7 +116,7 @@ def _wb_refresh(path,d):
     return d
 
 def workbuddy_checkin():
-    bp=r'D:\KaiFa\wb-proxy\Mizuki-Router\backends\workbuddy-cn-browser.json'
+    bp=os.path.join(BD,'workbuddy-cn-browser.json')
     tok=''
     try:
         d=json.load(open(bp,encoding='utf-8'))
@@ -120,7 +128,7 @@ def workbuddy_checkin():
     except Exception:pass
     if not tok:
         try:
-            d=json.load(open(r'D:\KaiFa\wb-proxy\wb-codex-proxy-dist\token.json',encoding='utf-8'))
+            d=json.load(open(os.path.join(PARENT,'wb-codex-proxy-dist','token.json'),encoding='utf-8'))
             tok=d.get('token') or d.get('access') or d.get('accessToken') or ''
         except Exception:pass
     if not tok:return log('workbuddy-cn','fail','no token (run workbuddy-login.py)')
@@ -169,7 +177,7 @@ def main():
     # so the script writes the new one back to the client's storage.json), then claim.
     if budget_low(): budget_stop(); return
     try:
-        rr=subprocess.run(['D:\\nodejs\\node.exe',r'D:\KaiFa\wb-proxy\25-Auto-Token\refresh-trae-auth.cjs'],
+        rr=subprocess.run([NODE,here('refresh-trae-auth.cjs')],
                           capture_output=True,text=True,timeout=budget_timeout(90,20))
         rl=[l.strip() for l in (rr.stdout+rr.stderr).split('\n')
             if l.strip() and 'NODE_TLS' not in l and 'Warning:' not in l and 'trace-warnings' not in l]
@@ -180,9 +188,9 @@ def main():
         log('trae-cn','token','refresh skipped: '+str(e)[:80])
     # Re-decode creds from the local client as a fallback (token may have rotated there too).
     try:
-        subprocess.run(['D:\\nodejs\\node.exe',r'D:\KaiFa\wb-proxy\25-Auto-Token\decode-trae-auth.cjs'],
+        subprocess.run([NODE,here('decode-trae-auth.cjs')],
                        capture_output=True,timeout=budget_timeout(30,10))
-        out=subprocess.run(['D:\\nodejs\\node.exe',r'D:\KaiFa\wb-proxy\25-Auto-Token\checkin-trae.cjs'],
+        out=subprocess.run([NODE,here('checkin-trae.cjs')],
                            capture_output=True,timeout=budget_timeout(60,15))
         txt=(out.stdout+out.stderr).decode('utf8','ignore')
         lines=[l.strip() for l in txt.split('\n')
@@ -197,7 +205,7 @@ def main():
     # Temp creds live ~2h and are renewed from a refresh token in the user's DPAPI store,
     # so a SYSTEM-run check-in can never renew them by itself.
     def _codearts_stale():
-        cc=json.loads(subprocess.run(['D:\\Python311\\python.exe',r'D:\KaiFa\wb-proxy\Mizuki-Lab\codearts-creds-json.py'],
+        cc=json.loads(subprocess.run([PY,os.path.join(LAB,'codearts-creds-json.py')],
                                      capture_output=True,text=True,timeout=10).stdout)
         exp=cc.get('expiresAt','')
         return not exp or datetime.datetime.fromisoformat(exp.replace('Z','+00:00'))<=datetime.datetime.now(datetime.timezone.utc)
@@ -224,7 +232,7 @@ def main():
     try:
         if stale:
             raise RuntimeError('skip claim: credentials still expired')
-        out=subprocess.run(['D:\\nodejs\\node.exe',r'D:\KaiFa\wb-proxy\25-Auto-Token\checkin-codearts.cjs'],
+        out=subprocess.run([NODE,here('checkin-codearts.cjs')],
                            capture_output=True,timeout=budget_timeout(60,15))
         txt=(out.stdout+out.stderr).decode('utf8','ignore')
         # checkin-codearts.cjs 用同步写输出一行机器可读的 RESULT，避免解析活动列表文案。
@@ -244,7 +252,7 @@ def main():
     # AutoClaw: daily sign-in (+200 points), token auto-refresh handled by script.
     if budget_low(): budget_stop(); return
     try:
-        out=subprocess.run(['D:\\nodejs\\node.exe',r'D:\KaiFa\wb-proxy\25-Auto-Token\checkin-autoclaw.cjs'],
+        out=subprocess.run([NODE,here('checkin-autoclaw.cjs')],
                            capture_output=True,timeout=budget_timeout(90,15))
         txt=(out.stdout+out.stderr).decode('utf8','ignore')
         lines=[l.strip() for l in txt.split('\n') if l.strip() and 'Warning:' not in l and 'trace-warnings' not in l]

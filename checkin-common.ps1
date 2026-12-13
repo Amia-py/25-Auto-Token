@@ -1,7 +1,7 @@
 ﻿# 25-Auto-Token 计划任务共用函数（被 run-checkin.ps1 / power-off-after-checkin.ps1 点引用）。
-# 本机路径写死；换机器时与其它脚本一起改。
+# 路径相对脚本自身，换机器不用改。
 
-$script:CheckinRoot = 'D:\KaiFa\wb-proxy\25-Auto-Token'
+$script:CheckinRoot = $PSScriptRoot
 $script:CheckinLog  = Join-Path $script:CheckinRoot 'boot-checkin.log'
 
 # 无人值守自动断电只在这两个时间窗内生效，避免补跑任务把正在用电脑的人关掉。

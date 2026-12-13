@@ -11,10 +11,10 @@ param(
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
-$checkin = 'D:\KaiFa\wb-proxy\25-Auto-Token'
+$checkin = $PSScriptRoot
 $log     = Join-Path $checkin 'boot-checkin.log'
-$root    = 'D:\KaiFa\wb-proxy\Mizuki-Router'
-$py      = 'D:\Python311\python.exe'
+$root    = Join-Path (Split-Path -Parent $checkin) 'Mizuki-Router'
+$py      = if (Get-Command python -ErrorAction SilentlyContinue) { (Get-Command python).Source } else { 'python' }
 $script  = Join-Path $checkin 'auto-checkin.py'
 
 . (Join-Path $checkin 'checkin-common.ps1')

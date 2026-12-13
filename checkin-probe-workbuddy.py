@@ -1,10 +1,11 @@
 """Probe WorkBuddy CN daily check-in (POST, correct headers)."""
-import json,base64,urllib.request,urllib.error,ssl
+import json,base64,urllib.request,urllib.error,ssl,os
+PARENT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ctx=ssl._create_unverified_context()
 t={}
 tok=''
-for _p in (r'D:\KaiFa\wb-proxy\Mizuki-Router\backends\workbuddy-cn-browser.json',
-           r'D:\KaiFa\wb-proxy\wb-codex-proxy-dist\token.json'):
+for _p in (os.path.join(PARENT,'Mizuki-Router','backends','workbuddy-cn-browser.json'),
+           os.path.join(PARENT,'wb-codex-proxy-dist','token.json')):
     try:
         t=json.load(open(_p,encoding='utf-8'))
         tok=t.get('token') or t.get('access') or ''

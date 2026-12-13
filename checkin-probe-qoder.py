@@ -1,11 +1,12 @@
 """Probe Qoder campaigns check-in using device token + native device identity."""
-import json,sys,subprocess,urllib.request,urllib.error,ssl
+import json,sys,subprocess,urllib.request,urllib.error,ssl,os
+BD=os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","Mizuki-Router","backends")
 ctx=ssl._create_unverified_context()
 SITE={
  'CN':{'openapi':'https://openapi.qoder.com.cn','runtime':r'D:\Qoder CN\.qoder-versions\0.5.20\resources\umid\runtime-info.exe'},
  'INTL':{'openapi':'https://openapi.qoder.sh','runtime':r'D:\Qoder\.qoder-versions\0.5.20\resources\umid\runtime-info.exe'},
 }
-auth=json.load(open(r'D:\KaiFa\wb-proxy\Mizuki-Router\backends\qoder-auth.json'))
+auth=json.load(open(os.path.join(BD,'qoder-auth.json')))
 def identity(exe):
     out=subprocess.run([exe],capture_output=True,text=True,timeout=10).stdout.strip().split('\n')[0]
     o=json.loads(out)
