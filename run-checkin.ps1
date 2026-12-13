@@ -1,30 +1,178 @@
-# 25-Auto-Token check-in wrapper (run at logon / boot).
-# Ensures the router is up, then runs the all-backend check-in script.
+﻿# 25-Auto-Token 签到入口（计划任务 / 开机 / 手动通用）。
+#
+# 相比旧版增加：
+#   - 跨会话文件锁：SYSTEM 任务和用户任务同时追跑时只让一个真正执行；
+#   - DNS 就绪等待：开机后网络没起来不会白白全灭；
+#   - 当天日锁：当天已经干净跑完就不再重复；
+#   - -AutoPowerOff：无人值守唤醒跑完后立刻断电，把耗电窗口压到最短。
+param(
+    [switch]$AutoPowerOff,
+    [switch]$Force
+)
+
 $ErrorActionPreference = 'SilentlyContinue'
-$root = 'D:\KaiFa\wb-proxy\Mizuki-Router'        # 反代（router 启动 + backends 凭据）
-$checkin = 'D:\KaiFa\wb-proxy\25-Auto-Token'  # 签到项目
-$log  = "$checkin\boot-checkin.log"
-$py   = 'D:\Python311\python.exe'
-$script = "$checkin\auto-checkin.py"
+$checkin = 'D:\KaiFa\wb-proxy\25-Auto-Token'
+$log     = Join-Path $checkin 'boot-checkin.log'
+$root    = 'D:\KaiFa\wb-proxy\Mizuki-Router'
+$py      = 'D:\Python311\python.exe'
+$script  = Join-Path $checkin 'auto-checkin.py'
 
-function Log($m){ "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Out-File $log -Append -Encoding utf8 }
+. (Join-Path $checkin 'checkin-common.ps1')
 
-Log "=== boot check-in start ==="
+$lockHandle = Enter-CheckinLock
 
-# Start router if not listening on 8899
-$up = $false
-try { $up = (Invoke-WebRequest 'http://127.0.0.1:8899/health' -TimeoutSec 3 -UseBasicParsing).StatusCode -eq 200 } catch {}
-if (-not $up) {
-  Log "router down, starting..."
-  Start-Process 'D:\nodejs\node.exe' -ArgumentList "$root\router.cjs" -WorkingDirectory $root -WindowStyle Hidden
-  Start-Sleep 5
+if (-not $lockHandle) {
+    Write-CheckinLog 'skip: another check-in instance is running'
+    exit 0
 }
 
-# Run all-backend check-in
 try {
-  $out = & $py $script 2>&1
-  foreach ($line in $out) { Log $line }
-  Log "=== boot check-in done ==="
-} catch {
-  Log "ERROR $($_.Exception.Message)"
+    # 上一次运行如果中途崩溃，临时 DNS 可能还留着；先进来还原，再做别的判断。
+    Restore-DnsIfNeeded
+
+    $today = Get-Date -Format 'yyyy-MM-dd'
+    $batt  = Get-BatteryInfo
+    $battText = if ($batt.Present) {
+        '{0}%{1}' -f $batt.Percent, $(if ($batt.OnAc) { ' AC' } else { ' battery' })
+    } else { 'no battery' }
+
+    # 当天日锁：只认“没有瞬时网络失败、也没有待补签后端”的那次运行。
+    # pending 表示凭据过期且当前会话续不了（如 SYSTEM 下的 CodeArts），
+    # 留给下一次登录时的补签任务处理，不能算今天的签到已经跑干净。
+    $doneToday = Select-String -LiteralPath $log -Pattern "^$today .*boot check-in done .*transient=0 pending=0" -ErrorAction SilentlyContinue
+    if ($doneToday -and -not $Force) {
+        Write-CheckinLog "skip: clean run already done today ($battText)"
+        exit 0
+    }
+
+    Write-CheckinLog "=== boot check-in start (autoPowerOff=$([bool]$AutoPowerOff) battery=$battText) ==="
+
+    # 电量太低就别硬跑，签到中途硬断电反而什么都留不下。
+    # 只有无人值守档（-AutoPowerOff）才替用户关机；登录补签时最多跳过。
+    if ($batt.Present -and -not $batt.OnAc -and $batt.Percent -lt 10) {
+        Write-CheckinLog "battery critical ($($batt.Percent)%), skip check-in"
+        if ($AutoPowerOff) { Invoke-HostPowerOff "battery critical before check-in" }
+        exit 0
+    }
+
+    # ---------------- 时间预算 ----------------
+    # 无人值守档的硬要求：开机后 10 分钟内跑完并开始关机。
+    # 给关机留 75 秒（含 20 秒倒计时），其余是签到预算。
+    $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).LastBootUpTime
+    if ($AutoPowerOff -and $boot) {
+        $deadline = $boot.AddMinutes(10).AddSeconds(-75)
+        # 冷启动 2 分钟后才轮到本任务；别让 deadline 落在过去。
+        if ($deadline -lt (Get-Date).AddMinutes(4)) { $deadline = (Get-Date).AddMinutes(4) }
+    } else {
+        $deadline = (Get-Date).AddMinutes(8)
+    }
+    $bootText = if ($boot) { $boot.ToString('HH:mm:ss') } else { '?' }
+    Write-CheckinLog ("time budget: boot={0} deadline={1}" -f $bootText, $deadline.ToString('HH:mm:ss'))
+
+    # ---------------- 等网络 ----------------
+    # 系统 DNS 先给 20 秒；不通就临时切公网 DNS（跑完 Restore-DnsIfNeeded 还原）。
+    # DNS 等待最多 150 秒，至少给后面的签到留 150 秒。
+    $dnsWait = [math]::Min(150, [math]::Max(20, ($deadline - (Get-Date)).TotalSeconds - 150))
+    $net = Wait-NetworkReady -Deadline ((Get-Date).AddSeconds($dnsWait))
+    if ($net -eq 'timeout') {
+        Write-CheckinLog 'warn: DNS still not ready, trying anyway'
+    } else {
+        Write-CheckinLog "network ready ($net)"
+    }
+
+    # 顺手确保反代在线（签到本身不经过 router）。
+    $up = $false
+    try { $up = (Invoke-WebRequest 'http://127.0.0.1:8899/health' -TimeoutSec 3 -UseBasicParsing).StatusCode -eq 200 } catch {}
+    if (-not $up) {
+        Write-CheckinLog 'router down, starting...'
+        Start-Process 'D:\nodejs\node.exe' -ArgumentList "$root\router.cjs" -WorkingDirectory $root -WindowStyle Hidden
+        Start-Sleep -Seconds 5
+    }
+
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $fail = 0
+    $transient = 0
+    $pending = 0
+
+    # 瞬时失败（DNS / 连接被拒 / 超时）当场重试；401 这类持久失败不重试。
+    # 最多 3 轮，但每一轮都要塞进开机后 10 分钟的预算里。
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $left = ($deadline - (Get-Date)).TotalSeconds
+        if ($left -lt 90) {
+            Write-CheckinLog "time budget exhausted (${left}s left), skip attempt $attempt"
+            if ($attempt -eq 1 -and $fail -eq 0) { $fail = 1; $transient = 1 }
+            break
+        }
+        if ($attempt -gt 1) {
+            $pause = [int][math]::Max(5, [math]::Min(45, $left - 90))
+            Write-CheckinLog "transient failures=$transient, retry in ${pause}s"
+            Start-Sleep -Seconds $pause
+        }
+
+        # 让 Python 也知道截止时间：单个后端卡住时主动放弃，留给登录补签任务。
+        $env:CHECKIN_BUDGET_END = [string]([DateTimeOffset]::new($deadline.AddSeconds(-10))).ToUnixTimeSeconds()
+
+        $out = @(& $py $script 2>&1)
+        foreach ($line in $out) { Write-CheckinLog ([string]$line) }
+
+        $fail = @($out | Where-Object { [string]$_ -match '\] fail ' }).Count
+        $transient = @($out | Where-Object {
+            [string]$_ -match '\] fail ' -and [string]$_ -match 'HTTP 0|delivery HTTP 0|getaddrinfo|ECONN|ETIMEDOUT|timed out|Remote end closed|Connection reset'
+        }).Count
+        $pending = @($out | Where-Object { [string]$_ -match '\] pending ' }).Count
+
+        # 一行输出都没有通常意味着 Python 直接崩了，不能当成“零失败”。
+        if ($out.Count -eq 0) {
+            Write-CheckinLog "ERROR python produced no output (exit=$LASTEXITCODE)"
+            $fail = 1
+            $transient = 1
+        }
+
+        if ($transient -eq 0) { break }
+    }
+
+    $sw.Stop()
+    $endBatt = (Get-BatteryInfo).Percent
+    Write-CheckinLog ('=== boot check-in done fail={0} transient={1} pending={2} dur={3}s batteryEnd={4} ===' -f $fail, $transient, $pending, [int]$sw.Elapsed.TotalSeconds, $endBatt)
+
+    # 兜底 DNS 用完就还回去，别在机器上留下静态 DNS。
+    Restore-DnsIfNeeded
+
+    if (-not $AutoPowerOff) { exit 0 }
+
+    # ---------------- 跑完就断电 ----------------
+    $b2 = Get-BatteryInfo
+
+    if (-not (Test-PowerOffWindow)) {
+        Write-CheckinLog "auto power off skipped: outside 09:50-10:45 window ($((Get-Date).ToString('HH:mm')))"
+        exit 0
+    }
+    if (-not $b2.Present) {
+        Write-CheckinLog 'auto power off skipped: no battery'
+        exit 0
+    }
+    if ($b2.OnAc) {
+        Write-CheckinLog 'auto power off skipped: on AC'
+        exit 0
+    }
+
+    if (Test-IsSystemAccount) {
+        # SYSTEM 会话拿不到用户的键鼠状态，只能看“有没有人登录着”。
+        if (Test-InteractiveUserLoggedOn) {
+            Write-CheckinLog 'auto power off skipped: an interactive user is logged on'
+            exit 0
+        }
+        Invoke-HostPowerOff "SYSTEM run, no user logged on, battery $($b2.Percent)%, fail=$fail transient=$transient"
+        exit 0
+    }
+
+    $idle = Get-IdleMinutes
+    if ($idle -lt $script:IdleMinutesRequired) {
+        Write-CheckinLog "auto power off skipped: user active (idle ${idle}m)"
+        exit 0
+    }
+    Invoke-HostPowerOff "idle ${idle}m, battery $($b2.Percent)%, fail=$fail transient=$transient"
+}
+finally {
+    Exit-CheckinLock $lockHandle
 }

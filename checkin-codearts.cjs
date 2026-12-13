@@ -2,8 +2,11 @@
 // CodeArts daily check-in: GET /v1/ops/delivery?channel=IDE -> find USER_LOGIN
 // campaign titled 签到/每日 -> POST /v1/ops/claim {campaignId, channel:'IDE'}.
 // Signed with SDK-HMAC-SHA256; Agent-Type/X-Language are NOT signed.
-const https=require('node:https'),crypto=require('node:crypto');
+const https=require('node:https'),crypto=require('node:crypto'),fs=require('node:fs');
 const a=require('D:/KaiFa/wb-proxy/Mizuki-Router/backends/codearts-adapter.js');
+// stdout 到管道时 console.log 是异步的，进程退出可能丢掉最后一行（签到结果就没了）。
+// 统一用同步写，Python 侧才能稳定拿到 RESULT。
+const say=s=>fs.writeSync(1,String(s)+'\n');
 function hexsha(x){return crypto.createHash('sha256').update(x).digest('hex')}
 function hmacsha(k,d){return crypto.createHmac('sha256',k).update(d).digest('hex')}
 function uriEncode(s){return encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())}
@@ -37,23 +40,28 @@ function req(host,path,query,method,headers,body){
 }
 (async()=>{
   const creds=a.loadCreds();
-  console.log('creds',creds&&creds.accessKey,'exp',creds&&creds.expiresAt);
-  if(!creds)return;
+  say('creds '+(creds&&creds.accessKey)+' exp '+(creds&&creds.expiresAt));
+  if(!creds){say('RESULT FAIL no credentials');return;}
   const HOST='snap-access.cn-north-4.myhuaweicloud.com';
   // 1 delivery list
   const h1=sign('GET',HOST,'/v1/ops/delivery',{channel:'IDE'},creds,null);
   const r1=await req(HOST,'/v1/ops/delivery',{channel:'IDE'},'GET',h1,null);
-  console.log('delivery',r1.status,r1.body.slice(0,300));
-  if(r1.status!==200)return;
-  let items=[];try{items=JSON.parse(r1.body).data?.items||[]}catch(e){console.log('parse err');return}
+  say('delivery '+r1.status+' '+r1.body.slice(0,300));
+  if(r1.status!==200){say('RESULT FAIL delivery HTTP '+r1.status+' '+r1.body.slice(0,120));return;}
+  let items=[];try{items=JSON.parse(r1.body).data?.items||[]}catch(e){say('RESULT FAIL bad delivery json');return;}
   const daily=items.filter(it=>it.type==='USER_LOGIN' && /签到|每日/.test(it.title||''));
-  console.log('daily campaigns',daily.length, daily.map(x=>({id:x.campaignId,title:x.title,claimable:x.claimable,status:x.status})));
+  say('daily campaigns '+daily.length+' '+JSON.stringify(daily.map(x=>({id:x.campaignId,title:x.title,claimable:x.claimable,status:x.status}))));
+  if(!daily.length){say('RESULT INACTIVE no daily campaign');return;}
   // 2 claim
+  let claimed=0;
   for(const c of daily){
     if(!c.claimable)continue;
     const body=Buffer.from(JSON.stringify({campaignId:c.campaignId,channel:'IDE'}));
     const h2=sign('POST',HOST,'/v1/ops/claim',{},creds,body);
     const r2=await req(HOST,'/v1/ops/claim',{},'POST',h2,body);
-    console.log('claim',c.campaignId,'=>',r2.status,r2.body.slice(0,300));
+    say('claim '+c.campaignId+' => '+r2.status+' '+r2.body.slice(0,300));
+    if(r2.status===200 && /"status"\s*:\s*"CLAIMED"/.test(r2.body))claimed++;
   }
-})().catch(e=>console.error('FATAL',e.stack));
+  if(claimed)say('RESULT CLAIMED '+claimed+' campaign(s)');
+  else say('RESULT DONE already claimed today');
+})().catch(e=>{say('FATAL '+e.stack);say('RESULT FAIL '+e.message);});

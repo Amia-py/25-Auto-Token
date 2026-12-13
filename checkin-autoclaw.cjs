@@ -2,6 +2,8 @@
 // AutoClaw daily sign-in. Refreshes token if needed, then POST task-complete.
 // Prints: CLAIMED <points> | DONE | FAIL <reason>
 const fs=require('fs'),https=require('https'),crypto=require('crypto'),cp=require('child_process');
+// 同步写 stdout：管道输出时 console.log 可能在进程退出前丢行。
+const say=s=>fs.writeSync(1,String(s)+'\n');
 const APP_ID='100003',APP_KEY='38d2391985e2369a5fb8227d8e6cd5e5',PRODUCT='autoclaw';
 const HOST='autoglm-acceleration-api.zhipuai.cn';
 function md5(s){return crypto.createHash('md5').update(s).digest('hex')}
@@ -30,7 +32,7 @@ function post(path,body,token){
   if(!token){
     try{cp.execFileSync(process.execPath,['D:\\KaiFa\\wb-proxy\\Mizuki-Lab\\refresh-autoclaw.cjs'],{timeout:30000,stdio:'ignore'});
       token=JSON.parse(fs.readFileSync('D:\\KaiFa\\wb-proxy\\Mizuki-Router\\backends\\autoclaw-access.json','utf8')).access;
-    }catch(e){return console.log('FAIL token refresh '+e.message.slice(0,60))}
+    }catch(e){return say('FAIL token refresh '+e.message.slice(0,60))}
   }
   let r;
   for(let attempt=0;attempt<3;attempt++){
@@ -38,7 +40,8 @@ function post(path,body,token){
     if(r.s>0)break;
     await new Promise(ok=>setTimeout(ok,1500));
   }
-  if(r.s===200&&r.j?.data?.success)console.log('CLAIMED '+(r.j.data.reward_points||0)+' points'+(r.j.data.already_completed?' (already)':''));
-  else if(r.j?.data?.already_completed)console.log('DONE');
-  else console.log('FAIL '+r.s+' '+JSON.stringify(r.j||r.t).slice(0,100));
-})().catch(e=>console.log('FAIL '+e.message));
+  if(r.s===200&&r.j?.data?.success)say('CLAIMED '+(r.j.data.reward_points||0)+' points'+(r.j.data.already_completed?' (already)':''));
+  else if(r.j?.data?.already_completed)say('DONE');
+  else say('FAIL '+r.s+' '+JSON.stringify(r.j||r.t).slice(0,100));
+})().catch(e=>say('FAIL '+e.message));
+

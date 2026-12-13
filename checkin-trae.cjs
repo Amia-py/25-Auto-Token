@@ -3,6 +3,8 @@
 // client, uses magpie's 15-digit ugDevice id, verifies by reading status back.
 // Prints one line: "CLAIMED +100" | "DONE" | "INACTIVE" | "FAIL <reason>".
 const fs=require('fs'),https=require('https'),crypto=require('crypto');
+// stdout 到管道时 console.log 是异步的，进程退出可能丢掉最后一行；用同步写保证调用方能拿到结果。
+const say=s=>fs.writeSync(1,String(s)+'\n');
 const A=JSON.parse(fs.readFileSync('D:\\KaiFa\\wb-proxy\\Mizuki-Router\\backends\\trae-cn-auth.json','utf8'));
 const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) TRAE-SOLO-CN/0.1.69 Chrome/120.0.6099.291 Electron/28.2.10 Safari/537.36';
 function ugDevice(a){
@@ -28,15 +30,16 @@ function req(path){
 (async()=>{
   const st=await req('/trae/api/v2/ug/checkin_credits/status');
   const d=st.j?.data||st.j||{};
-  if(st.s===401||String(st.j?.code)==='1001')return console.log('FAIL token expired (401/1001)');
-  if(st.s!==200||String(st.j?.code)!=='0')return console.log('FAIL status HTTP '+st.s+' '+JSON.stringify(st.j));
-  if(!d.enable)return console.log('INACTIVE');
-  if(d.checked_in)return console.log('DONE streak-credits='+d.credits);
+  if(st.s===401||String(st.j?.code)==='1001')return say('FAIL token expired (401/1001)');
+  if(st.s!==200||String(st.j?.code)!=='0')return say('FAIL status HTTP '+st.s+' '+JSON.stringify(st.j));
+  if(!d.enable)return say('INACTIVE');
+  if(d.checked_in)return say('DONE streak-credits='+d.credits);
   const cl=await req('/trae/api/v2/ug/checkin_credits/claim');
-  if(String(cl.j?.code)!=='0')return console.log('FAIL claim '+JSON.stringify(cl.j));
+  if(String(cl.j?.code)!=='0')return say('FAIL claim '+JSON.stringify(cl.j));
   // Trae answers code 0 even when nothing registered: read status back.
   const rb=await req('/trae/api/v2/ug/checkin_credits/status');
   const rd=rb.j?.data||rb.j||{};
-  if(rd.checked_in)console.log('CLAIMED +'+(cl.j.credits||cl.j.extra_credits||rd.credits||100));
-  else console.log('FAIL claim code 0 but readback not checked in');
-})().catch(e=>console.log('FAIL '+e.message));
+  if(rd.checked_in)say('CLAIMED +'+(cl.j.credits||cl.j.extra_credits||rd.credits||100));
+  else say('FAIL claim code 0 but readback not checked in');
+})().catch(e=>say('FAIL '+e.message));
+

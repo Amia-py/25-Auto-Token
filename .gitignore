@@ -12,3 +12,7 @@ checkin-task.xml
 .vscode/
 Thumbs.db
 Desktop.ini
+
+# ===== 运行时锁 / DNS 兜底状态 =====
+.checkin.lock
+.dns-fallback.json
