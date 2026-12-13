@@ -1,5 +1,10 @@
 # 25-Auto-Token
 
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+[![Platform](https://img.shields.io/badge/platform-Windows-lightgrey.svg)](https://www.microsoft.com/windows)
+[![Python](https://img.shields.io/badge/Python-3.11-green.svg)](https://www.python.org/)
+[![Schedule](https://img.shields.io/badge/schedule-01%3A00%20%2B%2009%3A55-orange.svg)](README.md#签到时间)
+
 > **25 点，Nightcord 见。**
 
 每天替你签到。适合家长管得严、不是每天都能碰到电脑的人。
@@ -14,7 +19,9 @@
 
 这个项目就是给这样的同学准备的。
 
-家长管得严，电脑不是每天都能碰；但后端的签到、额度、连续天数不会等你。于是把这件事交给凌晨的脚本：**你不在的时候，它替你去 25 点报到。** 等你终于能坐到电脑前，积分已经安静地躺在那里了。
+很多人想让自己保持在家长眼里的「好孩子」形象——按时作息、不半夜碰电脑、把时间用在正事上。可后端的签到、额度、连续天数不会等你，白天又摸不到机器，仿佛只能二选一。
+
+于是把这件事交给凌晨的脚本：**你不在的时候，它替你去 25 点报到。** 电脑自己开机、签到、关机，天亮前一切复原。等你终于能坐到电脑前，积分已经安静地躺在那里了——你不需要熬夜，也不需要解释。
 
 > 不是鼓励熬夜。是希望有一天，你不需要再靠 25 点才能做自己。
 
@@ -22,14 +29,14 @@
 
 - **每天自动签到**：遍历所有已接入后端（当前 11 个），能签的签、已签的跳过（**幂等**）；没有签到接口的后端记 `n/a`，不会误报失败。
 - **两个时段**：01:00（25 点档）+ 09:55（早晨档，RTC 唤醒）。
-- **签完就断电**：这台机器满电只能撑 30-50 分钟，所以 09:55 唤醒、约 1 分钟签完、没人用就关机——一天只掉几个百分点。
+- **签完就断电**：两个档位全程无人值守，开机约 1 分钟签完、确认没人用就关机——机器一整天只耗几分钟电。
 - **不依赖 Agent 对话**：纯 HTTP 调用，不需要打开任何客户端界面。
 - **结果留痕**：每次签到写入 `checkin-log.jsonl`，失败原因可查。
 
 ## 工作方式
 
 ```text
-计划任务 / 开机
+BIOS RTC 01:00 冷启动 / 09:55 唤醒 / 开机触发
       |
       v
 run-checkin.ps1 -- 确保 Mizuki-Router :8899 在线
@@ -39,6 +46,9 @@ auto-checkin.py -- 遍历后端
       |-- qoder / workbuddy / trae / codearts / autoclaw ... 子脚本
       v
 checkin-log.jsonl + boot-checkin.log
+      |
+      v
+断电任务 -- 确认无人使用 → 关机（零耗电，等下次闹钟）
 ```
 
 ## 快速开始
@@ -65,16 +75,18 @@ checkin-log.jsonl + boot-checkin.log
 
 ## 签到时间
 
-| 计划任务 | 时间 | 说明 |
-| --- | --- | --- |
-| `25-Auto-Token-WakeAndCheckin` | **09:55** | 主档。`WakeToRun` 从关机状态唤醒，签完自动断电 |
-| `25-Auto-Token-Checkin-0100` | 01:00（25 点档） | 机器恰好开着才跑；不做开机补跑 |
-| `25-Auto-Token-Boot` | 开机 + 2 分钟 | SYSTEM 主体，无人登录也跑；冷启动 / 断电后的兜底 |
-| `25-Auto-Token-AfterLogon` | 登录 + 6 分钟 | 用户主体补签：当天还有 `pending` 后端时才真正跑 |
-| `25-Auto-Token-PowerOffAfterCheckin` | 10:00 起每 2 分钟（至 10:20） | SYSTEM 兜底断电：当天签完、在电池上、无人登录才关 |
-| `25-Auto-Token-PowerOffWhenIdle` | 10:00 起每 2 分钟（至 10:20） | 用户兜底断电：本机空密码自动登录，改看键鼠空闲 |
+两个定时档，**都从关机状态自动开机、签完自动关机**，全程无人值守：
 
-> `01:00` 就是 25 点。这个档位专门留给白天碰不到电脑的人。
+| 档位 | 计划任务 | 时间 | 说明 |
+| --- | --- | --- | --- |
+| 白天 | `25-Auto-Token-WakeAndCheckin` | **09:55** | `WakeToRun` 从睡眠/休眠唤醒（或 BIOS RTC 冷启动），签完断电 |
+| **25 点** | `25-Auto-Token-Checkin-0100` | **01:00**（次日凌晨） | BIOS RTC 冷启动 / `WakeToRun` 叫醒，签完断电；专给白天碰不到电脑的人 |
+| 兜底 | `25-Auto-Token-Boot` | 开机 + 2 分钟 | SYSTEM 主体，无人登录也跑；两档冷启动都靠它兜底签到 |
+| 补签 | `25-Auto-Token-AfterLogon` | 登录 + 6 分钟 | 用户主体：当天还有 `pending` 后端才跑（如 CodeArts） |
+| 白天断电 | `25-Auto-Token-PowerOffAfterCheckin` / `...WhenIdle` | 10:00 起每 2 分钟（至 10:20） | SYSTEM + 用户双主体，签完且无人用才关 |
+| 25 点断电 | `25-Auto-Token-PowerOffNight-System` / `...-User` | 01:05 起每 2 分钟（至 01:45） | 同上，夜档专用 |
+
+> `01:00` 就是 25 点。这一档专门留给白天碰不到电脑的人：夜里电脑自己开机签到，签完自己关机，早上你看到的只有已经续好的额度。
 >
 > 这台机器的账号是**空密码**，开机自动登录，所以 SYSTEM 任务永远看到「有交互用户」——12-13 早晨就是这么一直开到 10:10 的。用户实例用 `GetLastInputInfo` 看真实空闲：自动登录不产生输入，开机后一直没人碰过时，空闲分钟数≈开机时长，安静满 5 分钟就关；平时则要求空闲满 10 分钟。真有人在用就不会关机。
 >
@@ -96,6 +108,74 @@ checkin-log.jsonl + boot-checkin.log
 ```
 
 从开机到关机通常 5-7 分钟，最晚不超过 10 分钟，电池一天只掉几个百分点。
+
+### 25 点档：用 BIOS 定时开机，做到全程无人值守
+
+白天档靠 Windows 的唤醒定时器（机器睡眠时叫醒）。但**如果机器是彻底关机的**，Windows 定时任务叫不醒它——这时候要靠主板的 **RTC 定时开机**（RTC Wake），它在硬件层工作，关机也有效，靠主板纽扣电池维持时钟。
+
+这一档是专门给**平时不让碰电脑的同学、朋友**准备的：家长把电脑管得紧，白天摸不到机器，但各后端的签到、额度、连续天数不会等人。设好之后，电脑每天凌晨自己开机签到、自己关机，不用熬夜，家长也不用半夜起来帮忙。额度在清晨就已经安静地躺在那里。
+
+#### 第一步：进 BIOS，设 01:00 定时开机
+
+1. **先彻底关机**（不是重启）。重启不会让 BIOS 的开机闹钟生效。
+2. 按电源键开机，**立刻连续按 `F2`**（多数笔记本）或 `Del`（多数台式机）进入 BIOS。错过了就关机重来一次。
+3. 找到 RTC 定时开机的选项。不同品牌叫法不同，认这几个关键词：`RTC Wake`、`RTC Alarm`、`Power on by RTC`、`Wake Up Event Setup`、`定时开机`：
+   - **AMI Aptio**（机械革命、多数国产本）：`Advanced → Wake Up Event Setup → RTC Wake`
+   - **华硕**：`Advanced → APM Configuration → RTC Wake Settings`
+   - **技嘉 / 微星**：`Settings → Advanced → Wake Up Event` 或 `Power Management Setup → RTC Alarm`
+   - **联想 ThinkPad**：`Security → Automatic Boot on RTC`
+4. 设置：
+   - **RTC Wake / Power on by RTC** = `Enabled`
+   - **日期** = `Every Day`（每天，不要设成某一天）
+   - **时间** = `01:00`（**这就是「25 点」——当天的 25:00 即次日凌晨 1 点**）
+5. 按 `F10` 保存并退出。
+
+> 找不到选项？说明该机型 BIOS 不支持 RTC 定时开机（部分轻薄本/品牌机砍掉了），那就只能用白天档的睡眠唤醒方案，或换一台支持的主板。
+
+#### 第二步：Windows 侧准备（一次性）
+
+```powershell
+# 管理员 PowerShell，一次注册两档全部任务并打开唤醒定时器
+cd D:\KaiFa\wb-proxy\25-Auto-Token
+powershell -ExecutionPolicy Bypass -File .\apply-schedule-fix.ps1
+```
+
+脚本会注册 01:00 签到任务、夜档断电任务，并打开 `powercfg` 的唤醒定时器。也可双击 `install-tasks.cmd` 自动提权。
+
+> 换机器时先改脚本里写死的路径（`D:\KaiFa\...`、`D:\Python311`）和 BIOS 里的时间，两处要一致。
+
+#### 第三步：验证闭环
+
+设好后观察一次完整的 25 点档，正确结果是：
+
+```text
+00:00  手动关机（合盖睡眠不行，必须彻底关机或休眠）
+01:00  BIOS RTC 唤醒，冷启动
+01:02  开机任务自动签到（SYSTEM，无需登录）
+01:05  断电任务开始值守，确认无人使用
+01:06  自动关机 —— 屏幕熄灭、风扇停转
+清晨   打开电脑，额度已经续好
+```
+
+核对日志与任务：
+
+```powershell
+# 当天是否有干净的签到记录
+Select-String -Path boot-checkin.log -Pattern "boot check-in done"
+
+# 两个夜档任务是否已注册、下次运行时间
+Get-ScheduledTask -TaskName '25-Auto-Token-Checkin-0100','25-Auto-Token-PowerOffNight-*' |
+  ForEach-Object { $_ | Get-ScheduledTaskInfo | Select-Object TaskName,NextRunTime,LastRunTime,LastTaskResult }
+```
+
+#### 家长视角的四个注意点
+
+1. **必须彻底关机或休眠**，不能只是合盖睡眠（S0 现代待机）。S0 会一晚上把电漏光，第二天闹钟响不起来。
+2. ** BIOS 开机闹钟和 Windows 任务时间要对齐**：BIOS 设 01:00，Windows 任务也是 01:00。差太多会导致签到任务错过开机窗口。
+3. **留一点电**：关机前插上电源或保证电量够开机签到（脚本在电量低于 10% 时会跳过签到直接关机，避免中途断电丢日志）。
+4. **真人在用就不关**：断电任务看键鼠空闲——如果凌晨真有人在用电脑，它不会强行关机。所以同学、朋友偶尔熬夜用机不会被打断。
+
+> 这套机制的出发点不是鼓励熬夜，而是让**没法接触电脑的人**也能按时签到。电脑在凌晨替你到场，你白天回来只管用它。
 
 ### 电源与唤醒的四个前提
 
@@ -175,6 +255,10 @@ D:\Python311\python.exe D:\KaiFa\wb-proxy\Mizuki-Router\scripts\workbuddy-login.
 - **ZCode**：签到 feed 可用，但目前没有可领取的计划；模型 token 需要 GUI 重新登录。
 - **qwenwork 系列**：没有签到接口，脚本记 `n/a`；其聊天 token 由反代那边维护。
 - **SYSTEM 任务的自愈边界**：开机任务以 SYSTEM 运行，没有桌面会话；CodeArts 这类依赖用户凭据库的后端在无人登录时只能 `pending`。`25-Auto-Token-AfterLogon` 会在有人登录 6 分钟后自动补签，其余后端幂等跳过。
+
+## 许可证
+
+本项目采用 [GNU AGPL-3.0](LICENSE)：可自由使用、修改、分发；若以网络服务形式向用户提供修改后的版本，须公开对应源码。
 
 ## 安全与边界
 
