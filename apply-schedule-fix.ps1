@@ -8,12 +8,13 @@
       3. Boot 任务要求用户已登录（InteractiveToken），从未运行过；
       4. 09:55 唤醒到 10:30 关机共 35 分钟，超过实际续航。
 
-    改完后的链条：
-      09:55 RTC 唤醒 -> 冷启动 -> SYSTEM 任务签到(约 1 分钟) -> 没人登录就关机
+    改完后的链条（两个定时档）：
+      白天档 09:55 RTC 唤醒 -> 冷启动 -> SYSTEM 签到(约 1 分钟) -> 没人用就关机
+      25 点档 01:00 BIOS RTC 冷启动 -> 开机任务签到 -> 断电任务关机
       关机后零耗电，第二天同一个闹钟再叫醒；电池一天只掉几个百分点。
       有人登录时 6 分钟后再补跑一次，补上只有用户会话才能续期的后端（CodeArts）。
-      本机账号是空密码，开机自动登录，所以另有一个用户身份的断电任务：
-      键鼠空闲 10 分钟才关机，真有人在用就不动。
+      本机账号是空密码，开机自动登录，所以每档都有用户身份的断电任务：
+      键鼠空闲且开机在对应窗口内才关机，真有人在用就不动。
 
     如果 C 盘能腾出约 40% 内存的空间，会自动改用休眠（保留登录会话，唤醒更快）。
 
@@ -182,19 +183,21 @@ $nightXml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>25-Auto-Token 凌晨 01:00 全后端签到（机器恰好开着时才会跑）</Description>
+    <Description>25 点档：01:00 全后端签到；配合 BIOS RTC 冷启动或 WakeToRun 叫醒，签完自动断电。</Description>
     <URI>\25-Auto-Token-Checkin-0100</URI>
   </RegistrationInfo>
   <Principals>
     <Principal id="Author">
       <UserId>$sid</UserId>
       <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
     </Principal>
   </Principals>
   <Settings>
 $commonSettings
     <ExecutionTimeLimit>PT20M</ExecutionTimeLimit>
-    <StartWhenAvailable>false</StartWhenAvailable>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <WakeToRun>true</WakeToRun>
     <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>
   </Settings>
   <Triggers>
@@ -208,7 +211,94 @@ $commonSettings
   <Actions Context="Author">
     <Exec>
       <Command>powershell.exe</Command>
-      <Arguments>-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$root\run-checkin.ps1"</Arguments>
+      <Arguments>-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$root\run-checkin.ps1" -AutoPowerOff</Arguments>
+      <WorkingDirectory>$root</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"@
+
+# 夜档兜底断电：SYSTEM + 用户两实例，01:05 起每 2 分钟到 01:45。
+# 和白天档同样的双主体理由：空密码自动登录让 SYSTEM 永远看到“有人”，
+# 用户实例用键鼠空闲判断，确保 BIOS 01:00 冷启动后无人时能真正断电。
+$nightPowerOffSystemXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>25 点档兜底断电（SYSTEM）：01:05 起每 2 分钟，签到完成且无人登录时关机。</Description>
+    <URI>\25-Auto-Token-PowerOffNight-System</URI>
+  </RegistrationInfo>
+  <Principals>
+    <Principal id="Author">
+      <UserId>S-1-5-18</UserId>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+$commonSettings
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>
+  </Settings>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-12-13T01:05:00+08:00</StartBoundary>
+      <Repetition>
+        <Interval>PT2M</Interval>
+        <Duration>PT40M</Duration>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$root\power-off-after-checkin.ps1"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"@
+
+$nightPowerOffUserXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>25 点档兜底断电（用户）：01:05 起每 2 分钟，键鼠空闲且开机在夜窗内时关机。</Description>
+    <URI>\25-Auto-Token-PowerOffNight-User</URI>
+  </RegistrationInfo>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$sid</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+$commonSettings
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>
+  </Settings>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-12-13T01:05:00+08:00</StartBoundary>
+      <Repetition>
+        <Interval>PT2M</Interval>
+        <Duration>PT40M</Duration>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$root\power-off-after-checkin.ps1"</Arguments>
       <WorkingDirectory>$root</WorkingDirectory>
     </Exec>
   </Actions>
@@ -304,6 +394,8 @@ $tasks = @(
     @{ Name = '25-Auto-Token-PowerOffAfterCheckin';  Xml = $powerOffXml },
     @{ Name = '25-Auto-Token-PowerOffWhenIdle';      Xml = $powerOffUserXml },
     @{ Name = '25-Auto-Token-Checkin-0100';          Xml = $nightXml },
+    @{ Name = '25-Auto-Token-PowerOffNight-System';  Xml = $nightPowerOffSystemXml },
+    @{ Name = '25-Auto-Token-PowerOffNight-User';    Xml = $nightPowerOffUserXml },
     @{ Name = '25-Auto-Token-AfterLogon';            Xml = $logonXml }
 )
 

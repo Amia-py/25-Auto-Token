@@ -18,7 +18,7 @@ $now   = Get-Date
 $today = $now.ToString('yyyy-MM-dd')
 
 if (-not $Force -and -not (Test-PowerOffWindow)) {
-    Write-CheckinLog "power off task: outside 09:50-10:45 window ($($now.ToString('HH:mm'))), skip"
+    Write-CheckinLog "power off task: outside power-off windows 09:50-10:45 / 00:50-01:45 ($($now.ToString('HH:mm'))), skip"
     exit 0
 }
 
@@ -57,11 +57,15 @@ if (Test-IsSystemAccount) {
         exit 0
     }
 } else {
-    # 用户实例：只处理“本次早晨唤醒后自动登录、但人不在”的情况。
-    # 白天正常开机（09:50 之前）不应被这个任务关掉。
+    # 用户实例：只处理“本次定时唤醒后自动登录、但人不在”的情况。
+    # 开机时刻必须落在某个断电窗口内；白天/25 点之前正常开机的人不应被关掉。
+    # 用“时:分”判断而非当天 00:00 基准，才能兼容 01:00 冷启动（属于前一自然日）。
     $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).LastBootUpTime
-    if (-not $Force -and $boot -and $boot -lt $now.Date.Add($script:PowerOffWindowStart)) {
-        Write-CheckinLog "power off task: booted before window ($($boot.ToString('HH:mm'))), skip"
+    $bootTod = if ($boot) { $boot.TimeOfDay } else { [TimeSpan]::Zero }
+    $bootInWindow = (($bootTod -ge $script:PowerOffWindowStart -and $bootTod -le $script:PowerOffWindowEnd) -or
+                     ($bootTod -ge $script:NightWindowStart -and $bootTod -le $script:NightWindowEnd))
+    if (-not $Force -and $boot -and -not $bootInWindow) {
+        Write-CheckinLog "power off task: booted outside window ($($boot.ToString('HH:mm'))), skip"
         exit 0
     }
     $idle = Get-IdleMinutes

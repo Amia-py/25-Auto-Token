@@ -144,7 +144,7 @@ try {
     $b2 = Get-BatteryInfo
 
     if (-not (Test-PowerOffWindow)) {
-        Write-CheckinLog "auto power off skipped: outside 09:50-10:45 window ($((Get-Date).ToString('HH:mm')))"
+        Write-CheckinLog "auto power off skipped: outside power-off windows 09:50-10:45 / 00:50-01:45 ($((Get-Date).ToString('HH:mm')))"
         exit 0
     }
     if (-not $b2.Present) {

@@ -4,9 +4,12 @@
 $script:CheckinRoot = 'D:\KaiFa\wb-proxy\25-Auto-Token'
 $script:CheckinLog  = Join-Path $script:CheckinRoot 'boot-checkin.log'
 
-# 无人值守自动断电只在这个时间窗内生效，避免补跑任务把正在用电脑的人关掉。
+# 无人值守自动断电只在这两个时间窗内生效，避免补跑任务把正在用电脑的人关掉。
+# 白天档：RTC 09:55 唤醒签到；25 点档：BIOS 01:00 冷启动签到（次日凌晨）。
 $script:PowerOffWindowStart = [TimeSpan]'09:50'
 $script:PowerOffWindowEnd   = [TimeSpan]'10:45'
+$script:NightWindowStart    = [TimeSpan]'00:50'
+$script:NightWindowEnd      = [TimeSpan]'01:45'
 # 至少多少分钟没有任何键鼠输入才算“没人在用”。
 $script:IdleMinutesRequired = 10
 
@@ -59,7 +62,9 @@ public static extern uint GetTickCount();
 
 function Test-PowerOffWindow {
     $t = (Get-Date).TimeOfDay
-    return ($t -ge $script:PowerOffWindowStart -and $t -le $script:PowerOffWindowEnd)
+    $day  = ($t -ge $script:PowerOffWindowStart -and $t -le $script:PowerOffWindowEnd)
+    $night = ($t -ge $script:NightWindowStart -and $t -le $script:NightWindowEnd)
+    return ($day -or $night)
 }
 
 function Test-CanHibernate {
