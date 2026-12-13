@@ -37,6 +37,11 @@
 - **不依赖 Agent 对话**：纯 HTTP 调用，不需要打开任何客户端界面。
 - **结果留痕**：每次签到写入 `checkin-log.jsonl`，失败原因可查。
 
+![签到结果](assets/checkin.png)
+
+> 一次真实运行的结果（12 个后端，11 分钟内跑完）：能签的签、已签的幂等跳过、没有签到接口的记 `n/a`，不误报失败。
+> 截图由 [`scripts/gen-checkin-shot.cjs`](scripts/gen-checkin-shot.cjs) 从日志生成。
+
 ## 工作方式
 
 ```text
