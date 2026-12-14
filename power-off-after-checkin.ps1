@@ -1,10 +1,9 @@
 ﻿# 兜底断电：早晨签到跑完后把机器关掉（或休眠，如果休眠文件建得出来）。
 #
 # 有两个实例，同一个脚本：
-#   - SYSTEM 任务（10:00 起每 2 分钟）：没人登录就关；
-#   - 用户任务（同样时段，InteractiveToken）：这台机器账号是空密码，
-#     开机自动登录，SYSTEM 永远看到“有人登录着”。用户实例改用键鼠空闲时间判断：
-#     开机后一直没人碰过（空闲≈开机时长）满 4 分钟就关，平时则要求空闲满 10 分钟。
+#   - SYSTEM 任务（10:00 起每 2 分钟）：通过 WTS 查控制台会话，锁屏或空闲 ≥5 分钟就关；
+#   - 用户任务（同样时段，InteractiveToken）：判定同上，锁屏直接放行。
+# 这样就不再依赖“有没有人登录”——本机空密码自动登录，SYSTEM 永远能看到用户会话。
 #
 # -Force 会跳过时间窗、日锁和键鼠空闲检查，电池上会直接关机；只想看判定结果用 -DryRun。
 param([switch]$Force, [switch]$DryRun)
@@ -50,31 +49,36 @@ if ($batt.OnAc) {
     exit 0
 }
 
+$boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).LastBootUpTime
+$bootTod = if ($boot) { $boot.TimeOfDay } else { [TimeSpan]::Zero }
+$bootInWindow = (($bootTod -ge $script:PowerOffWindowStart -and $bootTod -le $script:PowerOffWindowEnd) -or
+                 ($bootTod -ge $script:NightWindowStart -and $bootTod -le $script:NightWindowEnd))
+if (-not $Force -and $boot -and -not $bootInWindow) {
+    Write-CheckinLog "power off task: booted outside window ($($boot.ToString('HH:mm'))), skip"
+    exit 0
+}
+
+$sess = Get-ConsoleSessionInfo
+$idle = if ($sess) { $sess.IdleMinutes } else { $null }
+$locked = if ($sess) { $sess.Locked } else { $false }
+$sinceBoot = if ($boot) { ($now - $boot).TotalMinutes } else { 0 }
+
 if (Test-IsSystemAccount) {
-    # SYSTEM 会话看不到用户的键鼠状态，只能保守地看有没有人登录。
-    if (Test-InteractiveUserLoggedOn) {
-        Write-CheckinLog 'power off task: SYSTEM run, interactive user logged on, skip'
-        exit 0
+    # SYSTEM 看不到用户会话的键鼠状态，但可以通过 WTS 查询控制台会话的空闲时间。
+    if (-not $Force) {
+        if (-not $sess) {
+            Write-CheckinLog 'power off task: SYSTEM run, cannot query console session, skip'
+            exit 0
+        }
+        if (-not $locked -and ($null -eq $idle -or $idle -lt $script:IdleMinutesRequired)) {
+            Write-CheckinLog ("power off task: SYSTEM run, console active (user={0}, idle={1}m, locked={2}), skip" -f $sess.UserName, $idle, $locked)
+            exit 0
+        }
     }
 } else {
-    # 用户实例：只处理“本次定时唤醒后自动登录、但人不在”的情况。
-    # 开机时刻必须落在某个断电窗口内；白天/25 点之前正常开机的人不应被关掉。
-    # 用“时:分”判断而非当天 00:00 基准，才能兼容 01:00 冷启动（属于前一自然日）。
-    $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).LastBootUpTime
-    $bootTod = if ($boot) { $boot.TimeOfDay } else { [TimeSpan]::Zero }
-    $bootInWindow = (($bootTod -ge $script:PowerOffWindowStart -and $bootTod -le $script:PowerOffWindowEnd) -or
-                     ($bootTod -ge $script:NightWindowStart -and $bootTod -le $script:NightWindowEnd))
-    if (-not $Force -and $boot -and -not $bootInWindow) {
-        Write-CheckinLog "power off task: booted outside window ($($boot.ToString('HH:mm'))), skip"
-        exit 0
-    }
-    $idle = Get-IdleMinutes
-    # 自动登录本身不产生键鼠输入：开机后一直没人碰过时，空闲时间≈开机时长。
-    # 这种情况安静满 4 分钟就可以关；否则仍要求 10 分钟空闲，真有人在用就不动。
-    $sinceBoot = if ($boot) { ($now - $boot).TotalMinutes } else { 0 }
-    $untouched = ($boot -and $idle -ge 4 -and $idle -ge ($sinceBoot - 1))
-    if (-not $Force -and -not $untouched -and $idle -lt $script:IdleMinutesRequired) {
-        Write-CheckinLog ("power off task: user active (idle {0}m, up {1}m), skip" -f $idle, [math]::Round($sinceBoot, 1))
+    # 用户实例：锁屏直接放行；未锁屏则要求空闲满 5 分钟。
+    if (-not $Force -and -not $locked -and ($null -eq $idle -or $idle -lt $script:IdleMinutesRequired)) {
+        Write-CheckinLog ("power off task: user active (idle {0}m, up {1}m, locked={2}), skip" -f $idle, [math]::Round($sinceBoot, 1), $locked)
         exit 0
     }
 }

@@ -10,8 +10,8 @@ $script:PowerOffWindowStart = [TimeSpan]'09:50'
 $script:PowerOffWindowEnd   = [TimeSpan]'10:45'
 $script:NightWindowStart    = [TimeSpan]'00:50'
 $script:NightWindowEnd      = [TimeSpan]'01:45'
-# 至少多少分钟没有任何键鼠输入才算“没人在用”。
-$script:IdleMinutesRequired = 10
+# 至少多少分钟没有任何键鼠输入才算“没人在用”；锁屏则直接视为无人。
+$script:IdleMinutesRequired = 5
 
 function Write-CheckinLog {
     param([string]$Message)
@@ -60,11 +60,70 @@ public static extern uint GetTickCount();
     return [math]::Round($idle / 60000.0, 1)
 }
 
+# 读取控制台会话的锁屏状态与键鼠空闲分钟数。
+# SYSTEM 会话自己的 GetLastInputInfo 只能拿到 session 0，必须用 WTS 查物理控制台会话。
+function Get-ConsoleSessionInfo {
+    if (-not ('Win32.WtsProbe' -as [type])) {
+        Add-Type -Namespace Win32 -Name WtsProbe -MemberDefinition @'
+[DllImport("wtsapi32.dll", SetLastError = true)]
+public static extern bool WTSQuerySessionInformationW(IntPtr server, uint sessionId, int infoClass, out IntPtr buffer, out uint bytes);
+[DllImport("wtsapi32.dll")]
+public static extern void WTSFreeMemory(IntPtr ptr);
+[DllImport("kernel32.dll")]
+public static extern uint WTSGetActiveConsoleSessionId();
+'@
+    }
+    $sid = [Win32.WtsProbe]::WTSGetActiveConsoleSessionId()
+    if ($sid -eq 0xFFFFFFFF) { return $null }
+    $buf = [IntPtr]::Zero
+    $len = [uint32]0
+    if (-not [Win32.WtsProbe]::WTSQuerySessionInformationW([IntPtr]::Zero, $sid, 24, [ref]$buf, [ref]$len)) {
+        return $null
+    }
+    try {
+        # 实测该版本 WTSInfo(24) 的偏移：WinStation 32 / Domain 96 / UserName 130，
+        # LastInputTime 200，CurrentTime 208。
+        $winStation = [Runtime.InteropServices.Marshal]::PtrToStringUni([IntPtr]::Add($buf, 32), 32).Trim([char]0)
+        $domain     = [Runtime.InteropServices.Marshal]::PtrToStringUni([IntPtr]::Add($buf, 96), 17).Trim([char]0)
+        $userName   = [Runtime.InteropServices.Marshal]::PtrToStringUni([IntPtr]::Add($buf, 130), 21).Trim([char]0)
+        $lastInput  = [Runtime.InteropServices.Marshal]::ReadInt64($buf, 200)
+        $current    = [Runtime.InteropServices.Marshal]::ReadInt64($buf, 208)
+    } finally {
+        [Win32.WtsProbe]::WTSFreeMemory($buf)
+    }
+    $idle = $null
+    if ($lastInput -gt 0) {
+        try {
+            $lastUtc = [DateTime]::FromFileTimeUtc([int64]$lastInput)
+            $nowUtc  = if ($current -gt 0) { [DateTime]::FromFileTimeUtc([int64]$current) } else { [DateTime]::UtcNow }
+            $idle = [math]::Round(($nowUtc - $lastUtc).TotalMinutes, 1)
+            if ($idle -lt 0) { $idle = 0 }
+        } catch {}
+    }
+    return [pscustomobject]@{
+        SessionId   = $sid
+        UserName    = $userName
+        Domain      = $domain
+        WinStation  = $winStation
+        IdleMinutes = $idle
+        Locked      = [bool](Get-Process -Name LogonUI -ErrorAction SilentlyContinue)
+    }
+}
+
 function Test-PowerOffWindow {
     $t = (Get-Date).TimeOfDay
     $day  = ($t -ge $script:PowerOffWindowStart -and $t -le $script:PowerOffWindowEnd)
     $night = ($t -ge $script:NightWindowStart -and $t -le $script:NightWindowEnd)
     return ($day -or $night)
+}
+
+# 本次开机时刻是否落在断电窗口内（用“时:分”判断，兼容 01:00 冷启动）。
+function Test-BootInPowerOffWindow {
+    param([datetime]$Boot)
+    if (-not $Boot) { return $false }
+    $t = $Boot.TimeOfDay
+    return (($t -ge $script:PowerOffWindowStart -and $t -le $script:PowerOffWindowEnd) -or
+            ($t -ge $script:NightWindowStart -and $t -le $script:NightWindowEnd))
 }
 
 function Test-CanHibernate {

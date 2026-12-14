@@ -220,13 +220,16 @@ def main():
             log('codearts','refresh','creds expired, starting client to refresh')
             # 必须带窗口启动：无窗口实例不会拉起扩展宿主，续期永远不会发生。
             subprocess.Popen([r'D:\CodeArts Agent\codearts-agent.exe'])
-            # 客户端写 state.vscdb 有延迟（WAL 未落盘时读到旧快照），多等几轮再判定。
-            for _ in range(6):
+            # 客户端写 state.vscdb 有延迟（WAL 未落盘时读到旧快照）。
+            # 先等 30 秒起步，再每 10 秒重读一次凭据，最多轮询到 60 秒。
+            for tick in range(6):
                 if budget_low(25): break
                 time.sleep(10)
+                if tick < 2: continue
                 stale=_codearts_stale()
                 if not stale: break
             if not stale: log('codearts','refresh-ok','client renewed the temp credentials')
+            else: log('codearts','refresh-wait','client still has old creds after 60s')
     except Exception as e:
         log('codearts','refresh-skip',str(e)[:80])
     try:

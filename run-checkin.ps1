@@ -59,12 +59,19 @@ try {
     # 无人值守档的硬要求：开机后 10 分钟内跑完并开始关机。
     # 给关机留 75 秒（含 20 秒倒计时），其余是签到预算。
     $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).LastBootUpTime
+    # 硬上限：开机后 8 分 45 秒（再留 75 秒给关机倒计时）。
+    # 只有本次开机落在断电窗口内才套用，避免把晚上的登录补签也砍掉。
+    $hardEnd = $null
+    if ($boot -and (Test-BootInPowerOffWindow $boot)) {
+        $hardEnd = $boot.AddMinutes(10).AddSeconds(-75)
+    }
     if ($AutoPowerOff -and $boot) {
-        $deadline = $boot.AddMinutes(10).AddSeconds(-75)
-        # 冷启动 2 分钟后才轮到本任务；别让 deadline 落在过去。
-        if ($deadline -lt (Get-Date).AddMinutes(4)) { $deadline = (Get-Date).AddMinutes(4) }
+        # 硬要求：开机后 10 分钟内关机。任务被延迟就少跑，绝不把 deadline 往后顶。
+        $deadline = $hardEnd
+        if (-not $deadline) { $deadline = (Get-Date).AddMinutes(4) }
     } else {
         $deadline = (Get-Date).AddMinutes(8)
+        if ($hardEnd -and $hardEnd -lt $deadline) { $deadline = $hardEnd }
     }
     $bootText = if ($boot) { $boot.ToString('HH:mm:ss') } else { '?' }
     Write-CheckinLog ("time budget: boot={0} deadline={1}" -f $bootText, $deadline.ToString('HH:mm:ss'))
@@ -95,16 +102,28 @@ try {
     $pending = 0
 
     # 瞬时失败（DNS / 连接被拒 / 超时）当场重试；401 这类持久失败不重试。
-    # 最多 3 轮，但每一轮都要塞进开机后 10 分钟的预算里。
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
+    # 最多 3 轮；距 deadline 不足 3 分钟时只跑一轮补签，不再启动完整重试。
+    $left0 = ($deadline - (Get-Date)).TotalSeconds
+    $maxAttempts = 0
+    if ($left0 -lt 60) {
+        Write-CheckinLog "time budget exhausted (${left0}s left), skip check-in"
+        $fail = 1
+        $transient = 1
+    } elseif ($left0 -lt 180) {
+        $maxAttempts = 1
+        Write-CheckinLog "time budget: ${left0}s left, single pass only"
+    } else {
+        $maxAttempts = 3
+    }
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         $left = ($deadline - (Get-Date)).TotalSeconds
-        if ($left -lt 90) {
+        if ($left -lt 60) {
             Write-CheckinLog "time budget exhausted (${left}s left), skip attempt $attempt"
             if ($attempt -eq 1 -and $fail -eq 0) { $fail = 1; $transient = 1 }
             break
         }
         if ($attempt -gt 1) {
-            $pause = [int][math]::Max(5, [math]::Min(45, $left - 90))
+            $pause = [int][math]::Max(5, [math]::Min(45, $left - 60))
             Write-CheckinLog "transient failures=$transient, retry in ${pause}s"
             Start-Sleep -Seconds $pause
         }
@@ -156,22 +175,29 @@ try {
         exit 0
     }
 
+    $sess = Get-ConsoleSessionInfo
+    $idle = if ($sess) { $sess.IdleMinutes } else { $null }
+    $locked = if ($sess) { $sess.Locked } else { $false }
+
     if (Test-IsSystemAccount) {
-        # SYSTEM 会话拿不到用户的键鼠状态，只能看“有没有人登录着”。
-        if (Test-InteractiveUserLoggedOn) {
-            Write-CheckinLog 'auto power off skipped: an interactive user is logged on'
+        # SYSTEM 看不到用户会话的键鼠状态，但可以通过 WTS 查询控制台会话的空闲时间。
+        if (-not $sess) {
+            Write-CheckinLog 'auto power off skipped: cannot query console session'
             exit 0
         }
-        Invoke-HostPowerOff "SYSTEM run, no user logged on, battery $($b2.Percent)%, fail=$fail transient=$transient"
+        if (-not $locked -and ($null -eq $idle -or $idle -lt $script:IdleMinutesRequired)) {
+            Write-CheckinLog ("auto power off skipped: console active (user={0}, idle={1}m, locked={2})" -f $sess.UserName, $idle, $locked)
+            exit 0
+        }
+        Invoke-HostPowerOff "SYSTEM run, console idle ${idle}m locked=$locked, battery $($b2.Percent)%, fail=$fail transient=$transient"
         exit 0
     }
 
-    $idle = Get-IdleMinutes
-    if ($idle -lt $script:IdleMinutesRequired) {
-        Write-CheckinLog "auto power off skipped: user active (idle ${idle}m)"
+    if (-not $locked -and ($null -eq $idle -or $idle -lt $script:IdleMinutesRequired)) {
+        Write-CheckinLog "auto power off skipped: user active (idle ${idle}m, locked=$locked)"
         exit 0
     }
-    Invoke-HostPowerOff "idle ${idle}m, battery $($b2.Percent)%, fail=$fail transient=$transient"
+    Invoke-HostPowerOff "idle ${idle}m locked=$locked, battery $($b2.Percent)%, fail=$fail transient=$transient"
 }
 finally {
     Exit-CheckinLock $lockHandle
