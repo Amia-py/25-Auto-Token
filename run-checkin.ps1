@@ -92,7 +92,7 @@ try {
     try { $up = (Invoke-WebRequest 'http://127.0.0.1:8899/health' -TimeoutSec 3 -UseBasicParsing).StatusCode -eq 200 } catch {}
     if (-not $up) {
         Write-CheckinLog 'router down, starting...'
-        Start-Process 'D:\nodejs\node.exe' -ArgumentList "$root\router.cjs" -WorkingDirectory $root -WindowStyle Hidden
+        Start-Process 'D:\KaiFa\wb-proxy\Mizuki-Router\dist-lite\router-lite.exe' -WorkingDirectory 'D:\KaiFa\wb-proxy\Mizuki-Router\dist-lite' -WindowStyle Hidden
         Start-Sleep -Seconds 5
     }
 
